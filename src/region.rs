@@ -7,7 +7,7 @@ use block::{self, Block};
 use context::Context;
 
 use crate::object::ToObject;
-use crate::{with_lib, with_lib_handle, with_lib_without_error_check};
+use crate::{with_lib_handle, with_lib_without_error_check};
 
 #[derive(Copy, Clone, Eq, Hash, PartialEq)]
 pub struct Region<'ctx> {
@@ -44,12 +44,6 @@ impl<'ctx> Region<'ctx> {
             let cstr = CString::new(name.as_ref()).unwrap();
             let ptr = lib.gcc_jit_region_new_block(get_ptr(self), cstr.as_ptr());
             block::from_ptr(ptr)
-        })
-    }
-
-    pub fn add_block(&self, blk: Block<'ctx>) {
-        with_lib(self, |lib| unsafe {
-            lib.gcc_jit_region_add_block(get_ptr(self), block::get_ptr(&blk));
         })
     }
 }
