@@ -822,14 +822,7 @@ extern_maybe_dlopen! {
     fn gcc_jit_region_new_block(region: *mut gcc_jit_region,
                                 name: *const c_char) -> *mut gcc_jit_block;
     #[cfg(feature="master")]
-    fn gcc_jit_region_add_block(region: *mut gcc_jit_region,
-                                block: *mut gcc_jit_block);
-    #[cfg(feature="master")]
     fn gcc_jit_region_as_object(region: *mut gcc_jit_region) -> *mut gcc_jit_object;
-    #[cfg(feature="master")]
-    fn gcc_jit_blocks_clone(num_blocks: c_int,
-                            blocks: *mut *mut gcc_jit_block,
-                            out_clones: *mut *mut gcc_jit_block);
     #[cfg(feature="master")]
     fn gcc_jit_block_get_successor_count(block: *mut gcc_jit_block) -> c_int;
     #[cfg(feature="master")]

@@ -404,27 +404,6 @@ impl<'ctx> Block<'ctx> {
     }
 }
 
-#[cfg(feature = "master")]
-#[track_caller]
-pub fn clone_blocks<'ctx>(blocks: &[Block<'ctx>]) -> Vec<Block<'ctx>> {
-    if blocks.is_empty() {
-        return Vec::new();
-    }
-    with_lib_handle(&blocks[0], |lib| {
-        let mut src: Vec<_> = blocks
-            .iter()
-            .map(|block| unsafe { get_ptr(block) })
-            .collect();
-        let mut dst: Vec<*mut gccjit_sys::gcc_jit_block> = vec![ptr::null_mut(); blocks.len()];
-        unsafe {
-            lib.gcc_jit_blocks_clone(src.len() as c_int, src.as_mut_ptr(), dst.as_mut_ptr());
-            dst.into_iter()
-                .map(|ptr| from_ptr(ptr))
-                .collect::<Option<Vec<_>>>()
-        }
-    })
-}
-
 pub unsafe fn from_ptr<'ctx>(ptr: *mut gccjit_sys::gcc_jit_block) -> Option<Block<'ctx>> {
     Some(Block {
         marker: PhantomData,
