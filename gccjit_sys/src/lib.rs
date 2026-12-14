@@ -297,6 +297,7 @@ pub enum gcc_jit_fn_attribute {
     GCC_JIT_FN_ATTRIBUTE_X86_THIS_CALL,
     GCC_JIT_FN_ATTRIBUTE_SECTION,
     GCC_JIT_FN_ATTRIBUTE_RETAIN,
+    GCC_JIT_FN_ATTRIBUTE_NORETURN,
 }
 
 #[cfg(feature = "master")]

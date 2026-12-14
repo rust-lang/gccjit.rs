@@ -66,6 +66,7 @@ pub enum FnAttribute<'a> {
     NonNull(Vec<std::ffi::c_int>),
     Section(&'a str),
     Retain,
+    NoReturn,
     ArmCmseNonsecureCall,
     ArmCmseNonsecureEntry,
     ArmPcs(&'a str),
@@ -104,6 +105,7 @@ impl<'a> FnAttribute<'a> {
             | FnAttribute::Const
             | FnAttribute::Weak
             | FnAttribute::Retain
+            | FnAttribute::NoReturn
             | FnAttribute::ArmCmseNonsecureCall
             | FnAttribute::ArmCmseNonsecureEntry
             | FnAttribute::AvrInterrupt
@@ -157,6 +159,9 @@ impl<'a> FnAttribute<'a> {
                 gccjit_sys::gcc_jit_fn_attribute::GCC_JIT_FN_ATTRIBUTE_SECTION
             }
             FnAttribute::Retain => gccjit_sys::gcc_jit_fn_attribute::GCC_JIT_FN_ATTRIBUTE_RETAIN,
+            FnAttribute::NoReturn => {
+                gccjit_sys::gcc_jit_fn_attribute::GCC_JIT_FN_ATTRIBUTE_NORETURN
+            }
             FnAttribute::ArmCmseNonsecureCall => {
                 gccjit_sys::gcc_jit_fn_attribute::GCC_JIT_FN_ATTRIBUTE_ARM_CMSE_NONSECURE_CALL
             }
