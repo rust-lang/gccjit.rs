@@ -316,26 +316,22 @@ impl<'ctx> Context<'ctx> {
 
     /// Compiles the context and returns a CompileResult that contains
     /// the means to access functions and globals that have currently
-    /// been JIT compiled.
+    /// been JIT compiled. A failure returns libgccjit's error message, in debug and release
+    /// builds alike.
     pub fn compile(&self) -> Result<CompileResult, String> {
-        let result = with_lib(self, |lib| unsafe {
+        let result = with_lib_without_error_check(|lib| unsafe {
             NonNull::new(lib.gcc_jit_context_compile(get_ptr(self)))
                 .map(|ptr| CompileResult { ptr })
         });
-        match result {
-            Some(result) => Ok(result),
-            None => Err(match self.get_last_error() {
-                Ok(Some(error)) => error.to_string(),
-                _ => "gcc_jit_context_compile failed (libgccjit recorded no error; see stderr)"
-                    .to_string(),
-            }),
-        }
+        result.ok_or_else(|| self.compile_error("gcc_jit_context_compile"))
     }
 
     /// Compiles the context and saves the result to a file. The
     /// type of the file is controlled by the OutputKind parameter.
-    pub fn compile_to_file<S: AsRef<str>>(&self, kind: OutputKind, file: S) {
-        with_lib(self, |lib| unsafe {
+    /// A failure, which can come from the compiled code or from the tools GCC runs, returns
+    /// libgccjit's error message, in debug and release builds alike.
+    pub fn compile_to_file<S: AsRef<str>>(&self, kind: OutputKind, file: S) -> Result<(), String> {
+        with_lib_without_error_check(|lib| unsafe {
             let file_ref = file.as_ref();
             let cstr = CString::new(file_ref).unwrap();
             lib.gcc_jit_context_compile_to_file(
@@ -343,7 +339,21 @@ impl<'ctx> Context<'ctx> {
                 mem::transmute::<OutputKind, gccjit_sys::gcc_jit_output_kind>(kind),
                 cstr.as_ptr(),
             );
-        })
+        });
+        if crate::has_errors(self) {
+            return Err(self.compile_error("gcc_jit_context_compile_to_file"));
+        }
+        Ok(())
+    }
+
+    /// Returns the message of a compilation by `function` that failed.
+    fn compile_error(&self, function: &str) -> String {
+        // A warning can come after the error, so the last message is not always the error.
+        match self.get_first_error() {
+            Ok(Some(error)) => error.to_string(),
+            Ok(None) => format!("{function} failed (libgccjit recorded no error; see stderr)"),
+            Err(error) => format!("libgccjit's error message is not valid UTF-8: {error}"),
+        }
     }
 
     #[cfg(feature = "master")]
