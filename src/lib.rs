@@ -122,24 +122,26 @@ where
     }
 }
 
-/// In libgccjit, get_last_error also returns warnings, so we try to not panic
-/// on warnings by checking the actual error count.
+/// Returns whether libgccjit recorded an error on `context`. In libgccjit, get_last_error also
+/// returns warnings, so the error count tells the two apart.
+#[cfg(feature = "master")]
+fn has_errors(context: &Context<'_>) -> bool {
+    context.get_error_count() > 0
+}
+
+/// Returns whether libgccjit recorded an error on `context`. Without an error count, any recorded
+/// message counts as an error.
+#[cfg(not(feature = "master"))]
+fn has_errors(context: &Context<'_>) -> bool {
+    context.get_last_error() != Ok(None)
+}
+
 #[track_caller]
 fn panic_on_error<'ctx, C: context::ContextGetter<'ctx>>(_ctx: &C) {
     #[cfg(debug_assertions)]
     {
-        #[cfg(feature = "master")]
-        fn show_error<'ctx>(ctx: &Context<'ctx>) -> bool {
-            ctx.get_error_count() > 0
-        }
-
-        #[cfg(not(feature = "master"))]
-        fn show_error<'ctx>(_ctx: &Context<'ctx>) -> bool {
-            true
-        }
-
         let context = _ctx.context();
-        if show_error(&context) {
+        if has_errors(&context) {
             if let Ok(Some(error)) = context.get_last_error() {
                 panic!("{}", error);
             }
