@@ -26,6 +26,8 @@ mod function;
 mod location;
 mod lvalue;
 mod object;
+#[cfg(feature = "operators")]
+mod operators;
 mod parameter;
 #[cfg(feature = "master")]
 mod region;

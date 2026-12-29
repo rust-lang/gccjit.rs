@@ -1414,93 +1414,6 @@ pub unsafe fn from_ptr<'ctx>(ptr: *mut gccjit_sys::gcc_jit_context) -> Option<Co
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::*;
-    use std::mem;
-
-    #[test]
-    fn create_context() {
-        let _ctx = Context::default();
-    }
-
-    #[test]
-    fn create_child_context() {
-        let ctx = Context::default();
-        let _child = ctx.new_child_context();
-    }
-
-    #[test]
-    fn create_location() {
-        let ctx = Context::default();
-        let _location = ctx.new_location("hello.rs", 1, 32);
-    }
-
-    #[test]
-    fn create_type() {
-        let ctx = Context::default();
-        let _int_type = ctx.new_type::<i32>();
-    }
-
-    #[test]
-    fn create_field() {
-        let ctx = Context::default();
-        let int_type = ctx.new_type::<i32>();
-        let _int_field = ctx.new_field(None, int_type, "x");
-    }
-
-    #[test]
-    fn basic_function() {
-        let context = Context::default();
-        let int_ty = context.new_type::<i32>();
-        let parameter = context.new_parameter(None, int_ty, "x");
-        let fun = context.new_function(
-            None,
-            FunctionType::Exported,
-            int_ty,
-            &[parameter],
-            "square",
-            false,
-        );
-        let block = fun.new_block("main_block");
-        let parm = fun.get_param(0).to_rvalue();
-        let square = parm * parm;
-        block.end_with_return(None, square);
-
-        let result = context.compile().expect("failed to get compile code");
-        unsafe {
-            let func_ptr = result
-                .get_function("square")
-                .expect("failed to get `square` function");
-            let func: extern "C" fn(i32) -> i32 = mem::transmute(func_ptr);
-            assert_eq!(func(4), 16);
-            assert_eq!(func(9), 81);
-            assert_eq!(func(-2), 4);
-        }
-    }
-
-    /* Uncomment these tests periodically to remind yourself of
-     * 1) why rust is awesome and 2) make sure that you've set up
-     * lifetimes correctly so that these invariant violations are
-     * caught at compile time.
-    #[test]
-    fn invalid_type_lifetime() {
-        panic!("this shouldn't compile!");
-        let ty = {
-            let ctx = Context::default();
-            ctx.new_type::<i32>()
-        };
-    }
-
-    #[test]
-    fn create_incorrect_child_context() {
-        let child = {
-            let mut ctx = Context::default();
-            ctx.new_child_context()
-        };
-    }*/
-}
-
 #[derive(Clone, Copy)]
 pub enum CType {
     Bool,
@@ -1573,4 +1486,93 @@ impl CType {
             VaList => GCC_JIT_TYPE_VA_LIST,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+
+    #[test]
+    fn create_context() {
+        let _ctx = Context::default();
+    }
+
+    #[test]
+    fn create_child_context() {
+        let ctx = Context::default();
+        let _child = ctx.new_child_context();
+    }
+
+    #[test]
+    fn create_location() {
+        let ctx = Context::default();
+        let _location = ctx.new_location("hello.rs", 1, 32);
+    }
+
+    #[test]
+    fn create_type() {
+        let ctx = Context::default();
+        let _int_type = ctx.new_type::<i32>();
+    }
+
+    #[test]
+    fn create_field() {
+        let ctx = Context::default();
+        let int_type = ctx.new_type::<i32>();
+        let _int_field = ctx.new_field(None, int_type, "x");
+    }
+
+    #[cfg(feature = "operators")]
+    #[test]
+    fn basic_function() {
+        use std::mem;
+
+        let context = Context::default();
+        let int_ty = context.new_type::<i32>();
+        let parameter = context.new_parameter(None, int_ty, "x");
+        let fun = context.new_function(
+            None,
+            FunctionType::Exported,
+            int_ty,
+            &[parameter],
+            "square",
+            false,
+        );
+        let block = fun.new_block("main_block");
+        let parm = fun.get_param(0).to_rvalue();
+        let square = parm * parm;
+        block.end_with_return(None, square);
+
+        let result = context.compile().expect("failed to get compile code");
+        unsafe {
+            let func_ptr = result
+                .get_function("square")
+                .expect("failed to get `square` function");
+            let func: extern "C" fn(i32) -> i32 = mem::transmute(func_ptr);
+            assert_eq!(func(4), 16);
+            assert_eq!(func(9), 81);
+            assert_eq!(func(-2), 4);
+        }
+    }
+
+    /* Uncomment these tests periodically to remind yourself of
+     * 1) why rust is awesome and 2) make sure that you've set up
+     * lifetimes correctly so that these invariant violations are
+     * caught at compile time.
+    #[test]
+    fn invalid_type_lifetime() {
+        panic!("this shouldn't compile!");
+        let ty = {
+            let ctx = Context::default();
+            ctx.new_type::<i32>()
+        };
+    }
+
+    #[test]
+    fn create_incorrect_child_context() {
+        let child = {
+            let mut ctx = Context::default();
+            ctx.new_child_context()
+        };
+    }*/
 }

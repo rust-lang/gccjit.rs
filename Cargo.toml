@@ -1,6 +1,6 @@
 [package]
 name = "gccjit"
-version = "9.0.0"
+version = "9.1.0"
 authors = ["Sean Gillespie <sean.william.g@gmail.com>", "Antoni Boucher <bouanto@zoho.com>"]
 description = "Higher-level Rust bindings for libgccjit."
 keywords = ["compiler", "jit", "gcc"]
@@ -10,8 +10,11 @@ documentation = "https://docs.rs/gccjit/latest/gccjit/"
 readme = "README.md"
 
 [features]
+default = ["operators"]
 master = ["gccjit_sys/master"]
 dlopen = ["gccjit_sys/dlopen"]
+# Overloaded operators such as `a + b` on `RValue`. They cannot take a debug location.
+operators = []
 
 [dependencies]
 gccjit_sys = { version = "5.1.0", path = "gccjit_sys" }
