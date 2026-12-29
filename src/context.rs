@@ -1414,6 +1414,80 @@ pub unsafe fn from_ptr<'ctx>(ptr: *mut gccjit_sys::gcc_jit_context) -> Option<Co
     })
 }
 
+#[derive(Clone, Copy)]
+pub enum CType {
+    Bool,
+    Char,
+    UChar,
+    SChar,
+    Short,
+    UShort,
+    Int,
+    UInt,
+    Long,
+    ULong,
+    LongLong,
+    ULongLong,
+    SizeT,
+    Int8t,
+    Int16t,
+    Int32t,
+    Int64t,
+    Int128t,
+    UInt8t,
+    UInt16t,
+    UInt32t,
+    UInt64t,
+    UInt128t,
+    ConstCharPtr,
+    BFloat16,
+    Float16,
+    Float32,
+    Float64,
+    Float128,
+    VaList,
+}
+
+impl CType {
+    pub(crate) fn to_sys(self) -> gccjit_sys::gcc_jit_types {
+        use self::CType::*;
+        use gccjit_sys::gcc_jit_types::*;
+
+        match self {
+            Bool => GCC_JIT_TYPE_BOOL,
+            Char => GCC_JIT_TYPE_CHAR,
+            UChar => GCC_JIT_TYPE_UNSIGNED_CHAR,
+            SChar => GCC_JIT_TYPE_SIGNED_CHAR,
+            Short => GCC_JIT_TYPE_SHORT,
+            UShort => GCC_JIT_TYPE_UNSIGNED_SHORT,
+            Int => GCC_JIT_TYPE_INT,
+            UInt => GCC_JIT_TYPE_UNSIGNED_INT,
+            Long => GCC_JIT_TYPE_LONG,
+            ULong => GCC_JIT_TYPE_UNSIGNED_LONG,
+            LongLong => GCC_JIT_TYPE_LONG_LONG,
+            ULongLong => GCC_JIT_TYPE_UNSIGNED_LONG_LONG,
+            SizeT => GCC_JIT_TYPE_SIZE_T,
+            Int8t => GCC_JIT_TYPE_INT8_T,
+            Int16t => GCC_JIT_TYPE_INT16_T,
+            Int32t => GCC_JIT_TYPE_INT32_T,
+            Int64t => GCC_JIT_TYPE_INT64_T,
+            Int128t => GCC_JIT_TYPE_INT128_T,
+            UInt8t => GCC_JIT_TYPE_UINT8_T,
+            UInt16t => GCC_JIT_TYPE_UINT16_T,
+            UInt32t => GCC_JIT_TYPE_UINT32_T,
+            UInt64t => GCC_JIT_TYPE_UINT64_T,
+            UInt128t => GCC_JIT_TYPE_UINT128_T,
+            ConstCharPtr => GCC_JIT_TYPE_CONST_CHAR_PTR,
+            BFloat16 => GCC_JIT_TYPE_BFLOAT16,
+            Float16 => GCC_JIT_TYPE_FLOAT16,
+            Float32 => GCC_JIT_TYPE_FLOAT32,
+            Float64 => GCC_JIT_TYPE_FLOAT64,
+            Float128 => GCC_JIT_TYPE_FLOAT128,
+            VaList => GCC_JIT_TYPE_VA_LIST,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;
@@ -1501,78 +1575,4 @@ mod tests {
             ctx.new_child_context()
         };
     }*/
-}
-
-#[derive(Clone, Copy)]
-pub enum CType {
-    Bool,
-    Char,
-    UChar,
-    SChar,
-    Short,
-    UShort,
-    Int,
-    UInt,
-    Long,
-    ULong,
-    LongLong,
-    ULongLong,
-    SizeT,
-    Int8t,
-    Int16t,
-    Int32t,
-    Int64t,
-    Int128t,
-    UInt8t,
-    UInt16t,
-    UInt32t,
-    UInt64t,
-    UInt128t,
-    ConstCharPtr,
-    BFloat16,
-    Float16,
-    Float32,
-    Float64,
-    Float128,
-    VaList,
-}
-
-impl CType {
-    pub(crate) fn to_sys(self) -> gccjit_sys::gcc_jit_types {
-        use self::CType::*;
-        use gccjit_sys::gcc_jit_types::*;
-
-        match self {
-            Bool => GCC_JIT_TYPE_BOOL,
-            Char => GCC_JIT_TYPE_CHAR,
-            UChar => GCC_JIT_TYPE_UNSIGNED_CHAR,
-            SChar => GCC_JIT_TYPE_SIGNED_CHAR,
-            Short => GCC_JIT_TYPE_SHORT,
-            UShort => GCC_JIT_TYPE_UNSIGNED_SHORT,
-            Int => GCC_JIT_TYPE_INT,
-            UInt => GCC_JIT_TYPE_UNSIGNED_INT,
-            Long => GCC_JIT_TYPE_LONG,
-            ULong => GCC_JIT_TYPE_UNSIGNED_LONG,
-            LongLong => GCC_JIT_TYPE_LONG_LONG,
-            ULongLong => GCC_JIT_TYPE_UNSIGNED_LONG_LONG,
-            SizeT => GCC_JIT_TYPE_SIZE_T,
-            Int8t => GCC_JIT_TYPE_INT8_T,
-            Int16t => GCC_JIT_TYPE_INT16_T,
-            Int32t => GCC_JIT_TYPE_INT32_T,
-            Int64t => GCC_JIT_TYPE_INT64_T,
-            Int128t => GCC_JIT_TYPE_INT128_T,
-            UInt8t => GCC_JIT_TYPE_UINT8_T,
-            UInt16t => GCC_JIT_TYPE_UINT16_T,
-            UInt32t => GCC_JIT_TYPE_UINT32_T,
-            UInt64t => GCC_JIT_TYPE_UINT64_T,
-            UInt128t => GCC_JIT_TYPE_UINT128_T,
-            ConstCharPtr => GCC_JIT_TYPE_CONST_CHAR_PTR,
-            BFloat16 => GCC_JIT_TYPE_BFLOAT16,
-            Float16 => GCC_JIT_TYPE_FLOAT16,
-            Float32 => GCC_JIT_TYPE_FLOAT32,
-            Float64 => GCC_JIT_TYPE_FLOAT64,
-            Float128 => GCC_JIT_TYPE_FLOAT128,
-            VaList => GCC_JIT_TYPE_VA_LIST,
-        }
-    }
 }
