@@ -1417,7 +1417,6 @@ pub unsafe fn from_ptr<'ctx>(ptr: *mut gccjit_sys::gcc_jit_context) -> Option<Co
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use std::mem;
 
     #[test]
     fn create_context() {
@@ -1449,8 +1448,11 @@ mod tests {
         let _int_field = ctx.new_field(None, int_type, "x");
     }
 
+    #[cfg(feature = "operators")]
     #[test]
     fn basic_function() {
+        use std::mem;
+
         let context = Context::default();
         let int_ty = context.new_type::<i32>();
         let parameter = context.new_parameter(None, int_ty, "x");

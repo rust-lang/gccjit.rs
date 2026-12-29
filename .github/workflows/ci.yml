@@ -77,6 +77,7 @@ jobs:
 
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --features master,dlopen -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
 
       # The error checks are `#[cfg(debug_assertions)]`, so a release build
       # exercises different code. Without these, `unused`/`dead_code`
