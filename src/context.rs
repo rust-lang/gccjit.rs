@@ -968,9 +968,25 @@ impl<'ctx> Context<'ctx> {
     }
 
     /// Creates a new RValue from a given long value.
+    ///
+    /// On targets where the C type `long` is 32-bit wide (e.g. Windows), a value that doesn't fit
+    /// in a `long` is built from two halves when `ty` needs all of its bits. GCC folds the result
+    /// (except for an inexact conversion to a float with `-frounding-math`), but libgccjit doesn't
+    /// consider it a constant, so it is rejected by [`Context::new_case`].
     #[track_caller]
     pub fn new_rvalue_from_long<'a>(&'a self, ty: types::Type<'a>, value: i64) -> RValue<'a> {
-        self.new_rvalue_from_c_long(ty, value as c_long)
+        let long_value = value as c_long;
+        let long_size = mem::size_of::<c_long>();
+        // An integer type that is not wider than a `long` only keeps the low bits anyway. So does
+        // `bool`, while a cast to `bool` would compare the value with 0.
+        let can_use_long = i128::from(long_value) == i128::from(value)
+            || ty.is_bool()
+            || (ty.is_integral() && ty.get_size() as usize <= long_size);
+        if can_use_long {
+            self.new_rvalue_from_c_long(ty, long_value)
+        } else {
+            self.new_rvalue_from_long_halves(ty, value)
+        }
     }
 
     #[track_caller]
@@ -980,6 +996,25 @@ impl<'ctx> Context<'ctx> {
                 lib.gcc_jit_context_new_rvalue_from_long(get_ptr(self), types::get_ptr(&ty), value);
             rvalue::from_ptr(ptr)
         })
+    }
+
+    /// Computes `(ty) (i64) (((u64) high << 32) | (u64) low)`, where each half fits in a `c_long`.
+    #[track_caller]
+    fn new_rvalue_from_long_halves<'a>(&'a self, ty: types::Type<'a>, value: i64) -> RValue<'a> {
+        let u32_type = self.new_type::<u32>();
+        let u64_type = self.new_type::<u64>();
+        // The halves are created as `u32` so that they get zero-extended to `u64`, even if they
+        // are negative as a 32-bit `c_long`.
+        let half = |bits: i64| {
+            let half = self.new_rvalue_from_c_long(u32_type, bits as c_long);
+            self.new_cast(None, half, u64_type)
+        };
+        let shift = self.new_rvalue_from_c_long(u64_type, 32);
+        let high = self.new_binary_op(None, BinaryOp::LShift, u64_type, half(value >> 32), shift);
+        let bits = self.new_binary_op(None, BinaryOp::BitwiseOr, u64_type, high, half(value));
+        // Go through `i64` so that the conversion to a float or to a 128-bit integer is signed.
+        let signed = self.new_cast(None, bits, self.new_type::<i64>());
+        self.new_cast(None, signed, ty)
     }
 
     #[track_caller]
@@ -1554,6 +1589,89 @@ mod tests {
             assert_eq!(func(4), 16);
             assert_eq!(func(9), 81);
             assert_eq!(func(-2), 4);
+        }
+    }
+
+    type NewRValue = for<'a> fn(&'a Context<'static>, Type<'a>, i64) -> RValue<'a>;
+
+    /// Compiles a function returning each of the values, converted to `T`.
+    fn eval_longs<T: Typeable>(new_rvalue: NewRValue, values: &[i64]) -> Vec<T> {
+        let context = Context::default();
+        let ty = context.new_type::<T>();
+        for (i, &value) in values.iter().enumerate() {
+            let name = format!("get_{i}");
+            let func = context.new_function(None, FunctionType::Exported, ty, &[], name, false);
+            let block = func.new_block("entry");
+            block.end_with_return(None, new_rvalue(&context, ty, value));
+        }
+        let result = context.compile().expect("failed to compile code");
+        (0..values.len())
+            .map(|i| unsafe {
+                let func_ptr = result
+                    .get_function(format!("get_{i}"))
+                    .expect("failed to get function");
+                let func: extern "C" fn() -> T = std::mem::transmute(func_ptr);
+                func()
+            })
+            .collect()
+    }
+
+    const LONGS: [i64; 12] = [
+        0,
+        1,
+        -1,
+        i32::MAX as i64,
+        i32::MIN as i64,
+        0x8000_0000,
+        0xFFFF_FFFF,
+        0x1_0000_0000,
+        -0x8000_0001,
+        0x0123_4567_89AB_CDEF,
+        i64::MAX,
+        i64::MIN,
+    ];
+
+    #[test]
+    fn rvalue_from_long() {
+        // The second function is only used by the first one when `c_long` is 32-bit wide: test it
+        // directly so that it is covered on every target.
+        for new_rvalue in [
+            Context::new_rvalue_from_long,
+            Context::new_rvalue_from_long_halves,
+        ] {
+            assert_eq!(eval_longs::<i64>(new_rvalue, &LONGS), LONGS);
+            assert_eq!(
+                eval_longs::<u64>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as u64)
+            );
+            assert_eq!(
+                eval_longs::<i32>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as i32)
+            );
+            assert_eq!(
+                eval_longs::<f64>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as f64)
+            );
+        }
+    }
+
+    #[test]
+    fn rvalue_from_long_is_folded_in_global_initializer() {
+        const VALUE: i64 = 0x0123_4567_89AB_CDEF;
+        let context = Context::default();
+        let ty = context.new_type::<i64>();
+        for (name, rvalue) in [
+            ("direct", context.new_rvalue_from_long(ty, VALUE)),
+            ("halves", context.new_rvalue_from_long_halves(ty, VALUE)),
+        ] {
+            context
+                .new_global(None, GlobalKind::Exported, ty, name)
+                .global_set_initializer_rvalue(rvalue);
+        }
+        let result = context.compile().expect("failed to compile code");
+        for name in ["direct", "halves"] {
+            let global = result.get_global(name).expect("failed to get global");
+            assert_eq!(unsafe { *(global.as_ptr() as *const i64) }, VALUE);
         }
     }
 
