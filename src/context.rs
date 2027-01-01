@@ -1,7 +1,7 @@
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
 use std::mem;
-use std::os::raw::{c_int, c_ulong};
+use std::os::raw::{c_int, c_long, c_ulong};
 use std::ptr::{self, NonNull};
 use std::str::Utf8Error;
 
@@ -970,12 +970,14 @@ impl<'ctx> Context<'ctx> {
     /// Creates a new RValue from a given long value.
     #[track_caller]
     pub fn new_rvalue_from_long<'a>(&'a self, ty: types::Type<'a>, value: i64) -> RValue<'a> {
+        self.new_rvalue_from_c_long(ty, value as c_long)
+    }
+
+    #[track_caller]
+    fn new_rvalue_from_c_long<'a>(&'a self, ty: types::Type<'a>, value: c_long) -> RValue<'a> {
         with_lib_handle(self, |lib| unsafe {
-            let ptr = lib.gcc_jit_context_new_rvalue_from_long(
-                get_ptr(self),
-                types::get_ptr(&ty),
-                value as _,
-            );
+            let ptr =
+                lib.gcc_jit_context_new_rvalue_from_long(get_ptr(self), types::get_ptr(&ty), value);
             rvalue::from_ptr(ptr)
         })
     }
