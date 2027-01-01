@@ -1,7 +1,7 @@
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
 use std::mem;
-use std::os::raw::{c_int, c_ulong};
+use std::os::raw::{c_int, c_long, c_ulong};
 use std::ptr::{self, NonNull};
 use std::str::Utf8Error;
 
@@ -968,16 +968,57 @@ impl<'ctx> Context<'ctx> {
     }
 
     /// Creates a new RValue from a given long value.
+    ///
+    /// On targets where the C type `long` is 32-bit wide (e.g. Windows), a value that doesn't fit
+    /// in a `long` is built from two halves when `ty` needs all of its bits. GCC folds the result
+    /// (except for an inexact conversion to a float with `-frounding-math`), but libgccjit doesn't
+    /// consider it a constant, so it is rejected by [`Context::new_case`].
     #[track_caller]
     pub fn new_rvalue_from_long<'a>(&'a self, ty: types::Type<'a>, value: i64) -> RValue<'a> {
+        let long_value = value as c_long;
+        let long_size = mem::size_of::<c_long>();
+        // An integer type that is not wider than a `long` only keeps the low bits anyway. So does
+        // `bool`, while a cast to `bool` would compare the value with 0.
+        // `size_t` is checked separately because libgccjit reports a size of 8 for it on i386. Do
+        // not use `is_compatible_with` for that: it compares the reported sizes.
+        let can_use_long = i128::from(long_value) == i128::from(value)
+            || ty.is_bool()
+            || (ty.is_integral() && ty.get_size() as usize <= long_size)
+            || (mem::size_of::<usize>() <= long_size
+                && ty.unqualified() == self.new_type::<usize>());
+        if can_use_long {
+            self.new_rvalue_from_c_long(ty, long_value)
+        } else {
+            self.new_rvalue_from_long_halves(ty, value)
+        }
+    }
+
+    #[track_caller]
+    fn new_rvalue_from_c_long<'a>(&'a self, ty: types::Type<'a>, value: c_long) -> RValue<'a> {
         with_lib_handle(self, |lib| unsafe {
-            let ptr = lib.gcc_jit_context_new_rvalue_from_long(
-                get_ptr(self),
-                types::get_ptr(&ty),
-                value as _,
-            );
+            let ptr =
+                lib.gcc_jit_context_new_rvalue_from_long(get_ptr(self), types::get_ptr(&ty), value);
             rvalue::from_ptr(ptr)
         })
+    }
+
+    /// Computes `(ty) (i64) (((u64) high << 32) | (u64) low)`, where each half fits in a `c_long`.
+    #[track_caller]
+    fn new_rvalue_from_long_halves<'a>(&'a self, ty: types::Type<'a>, value: i64) -> RValue<'a> {
+        let u32_type = self.new_type::<u32>();
+        let u64_type = self.new_type::<u64>();
+        // The halves are created as `u32` so that they get zero-extended to `u64`, even if they
+        // are negative as a 32-bit `c_long`.
+        let half = |bits: i64| {
+            let half = self.new_rvalue_from_c_long(u32_type, bits as c_long);
+            self.new_cast(None, half, u64_type)
+        };
+        let shift = self.new_rvalue_from_c_long(u64_type, 32);
+        let high = self.new_binary_op(None, BinaryOp::LShift, u64_type, half(value >> 32), shift);
+        let bits = self.new_binary_op(None, BinaryOp::BitwiseOr, u64_type, high, half(value));
+        // Go through `i64` so that the conversion to a float or to a 128-bit integer is signed.
+        let signed = self.new_cast(None, bits, self.new_type::<i64>());
+        self.new_cast(None, signed, ty)
     }
 
     #[track_caller]
@@ -1552,6 +1593,156 @@ mod tests {
             assert_eq!(func(4), 16);
             assert_eq!(func(9), 81);
             assert_eq!(func(-2), 4);
+        }
+    }
+
+    type NewRValue = for<'a> fn(&'a Context<'static>, Type<'a>, i64) -> RValue<'a>;
+
+    fn eval_longs<T: Typeable>(new_rvalue: NewRValue, values: &[i64]) -> Vec<T> {
+        eval_longs_as(new_rvalue, values, |context| context.new_type::<T>())
+    }
+
+    /// Compiles a function returning each of the values, converted to the type returned by
+    /// `get_type`, which must correspond to `T`.
+    fn eval_longs_as<T>(
+        new_rvalue: NewRValue,
+        values: &[i64],
+        get_type: for<'a> fn(&'a Context<'static>) -> Type<'a>,
+    ) -> Vec<T> {
+        let context = Context::default();
+        let ty = get_type(&context);
+        for (i, &value) in values.iter().enumerate() {
+            let name = format!("get_{i}");
+            let func = context.new_function(None, FunctionType::Exported, ty, &[], name, false);
+            let block = func.new_block("entry");
+            block.end_with_return(None, new_rvalue(&context, ty, value));
+        }
+        let result = context.compile().expect("failed to compile code");
+        (0..values.len())
+            .map(|i| unsafe {
+                let func_ptr = result
+                    .get_function(format!("get_{i}"))
+                    .expect("failed to get function");
+                let func: extern "C" fn() -> T = std::mem::transmute(func_ptr);
+                func()
+            })
+            .collect()
+    }
+
+    const LONGS: [i64; 14] = [
+        0,
+        1,
+        -1,
+        i32::MAX as i64,
+        i32::MIN as i64,
+        0x8000_0000,
+        0xFFFF_FFFF,
+        0x1_0000_0000,
+        0x1_0000_0001,
+        -0x8000_0001,
+        0x0123_4567_89AB_CDEF,
+        // Rounded differently when converted to `f32` through `f64`.
+        (1 << 53) + (1 << 29) + 1,
+        i64::MAX,
+        i64::MIN,
+    ];
+
+    #[test]
+    fn rvalue_from_long() {
+        // The second function is only used by the first one when `c_long` is 32-bit wide: test it
+        // directly so that it is covered on every target.
+        for new_rvalue in [
+            Context::new_rvalue_from_long,
+            Context::new_rvalue_from_long_halves,
+        ] {
+            assert_eq!(eval_longs::<i64>(new_rvalue, &LONGS), LONGS);
+            assert_eq!(
+                eval_longs::<u64>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as u64)
+            );
+            assert_eq!(
+                eval_longs::<i32>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as i32)
+            );
+            assert_eq!(
+                eval_longs::<f64>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as f64)
+            );
+            assert_eq!(
+                eval_longs::<f32>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as f32)
+            );
+            assert_eq!(
+                eval_longs::<usize>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as usize)
+            );
+            #[cfg(all(target_pointer_width = "64", not(windows)))]
+            {
+                assert_eq!(
+                    eval_longs_as::<i128>(new_rvalue, &LONGS, |context| context
+                        .new_c_type(CType::Int128t)),
+                    LONGS.map(|value| value as i128)
+                );
+                assert_eq!(
+                    eval_longs_as::<u128>(new_rvalue, &LONGS, |context| context
+                        .new_c_type(CType::UInt128t)),
+                    LONGS.map(|value| value as u128)
+                );
+            }
+        }
+        // Only the lowest bit is kept, which is not the case when casting to `bool`.
+        assert_eq!(
+            eval_longs::<bool>(Context::new_rvalue_from_long, &LONGS),
+            LONGS.map(|value| value & 1 != 0)
+        );
+    }
+
+    #[test]
+    fn rvalue_from_long_usize_case() {
+        // Otherwise, the value is not a constant for libgccjit.
+        if std::mem::size_of::<usize>() > std::mem::size_of::<std::os::raw::c_long>() {
+            return;
+        }
+        let context = Context::default();
+        let ty = context.new_type::<usize>();
+        let param = context.new_parameter(None, ty, "value");
+        let func =
+            context.new_function(None, FunctionType::Exported, ty, &[param], "is_max", false);
+        let entry = func.new_block("entry");
+        let matched = func.new_block("matched");
+        let default = func.new_block("default");
+        let label = context.new_rvalue_from_long(ty, 0xFFFF_FFFF);
+        let case = context.new_case(label, label, matched);
+        entry.end_with_switch(None, func.get_param(0), default, &[case]);
+        matched.end_with_return(None, context.new_rvalue_one(ty));
+        default.end_with_return(None, context.new_rvalue_zero(ty));
+
+        let result = context.compile().expect("failed to compile code");
+        let func_ptr = result
+            .get_function("is_max")
+            .expect("failed to get function");
+        let is_max: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(func_ptr) };
+        assert_eq!(is_max(0xFFFF_FFFF), 1);
+        assert_eq!(is_max(0x7FFF_FFFF), 0);
+    }
+
+    #[test]
+    fn rvalue_from_long_is_folded_in_global_initializer() {
+        const VALUE: i64 = 0x0123_4567_89AB_CDEF;
+        let context = Context::default();
+        let ty = context.new_type::<i64>();
+        for (name, rvalue) in [
+            ("direct", context.new_rvalue_from_long(ty, VALUE)),
+            ("halves", context.new_rvalue_from_long_halves(ty, VALUE)),
+        ] {
+            context
+                .new_global(None, GlobalKind::Exported, ty, name)
+                .global_set_initializer_rvalue(rvalue);
+        }
+        let result = context.compile().expect("failed to compile code");
+        for name in ["direct", "halves"] {
+            let global = result.get_global(name).expect("failed to get global");
+            assert_eq!(unsafe { *(global.as_ptr() as *const i64) }, VALUE);
         }
     }
 
