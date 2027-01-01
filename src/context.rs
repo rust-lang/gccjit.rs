@@ -1598,10 +1598,19 @@ mod tests {
 
     type NewRValue = for<'a> fn(&'a Context<'static>, Type<'a>, i64) -> RValue<'a>;
 
-    /// Compiles a function returning each of the values, converted to `T`.
     fn eval_longs<T: Typeable>(new_rvalue: NewRValue, values: &[i64]) -> Vec<T> {
+        eval_longs_as(new_rvalue, values, |context| context.new_type::<T>())
+    }
+
+    /// Compiles a function returning each of the values, converted to the type returned by
+    /// `get_type`, which must correspond to `T`.
+    fn eval_longs_as<T>(
+        new_rvalue: NewRValue,
+        values: &[i64],
+        get_type: for<'a> fn(&'a Context<'static>) -> Type<'a>,
+    ) -> Vec<T> {
         let context = Context::default();
-        let ty = context.new_type::<T>();
+        let ty = get_type(&context);
         for (i, &value) in values.iter().enumerate() {
             let name = format!("get_{i}");
             let func = context.new_function(None, FunctionType::Exported, ty, &[], name, false);
@@ -1620,7 +1629,7 @@ mod tests {
             .collect()
     }
 
-    const LONGS: [i64; 12] = [
+    const LONGS: [i64; 14] = [
         0,
         1,
         -1,
@@ -1629,8 +1638,11 @@ mod tests {
         0x8000_0000,
         0xFFFF_FFFF,
         0x1_0000_0000,
+        0x1_0000_0001,
         -0x8000_0001,
         0x0123_4567_89AB_CDEF,
+        // Rounded differently when converted to `f32` through `f64`.
+        (1 << 53) + (1 << 29) + 1,
         i64::MAX,
         i64::MIN,
     ];
@@ -1656,7 +1668,33 @@ mod tests {
                 eval_longs::<f64>(new_rvalue, &LONGS),
                 LONGS.map(|value| value as f64)
             );
+            assert_eq!(
+                eval_longs::<f32>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as f32)
+            );
+            assert_eq!(
+                eval_longs::<usize>(new_rvalue, &LONGS),
+                LONGS.map(|value| value as usize)
+            );
+            #[cfg(all(target_pointer_width = "64", not(windows)))]
+            {
+                assert_eq!(
+                    eval_longs_as::<i128>(new_rvalue, &LONGS, |context| context
+                        .new_c_type(CType::Int128t)),
+                    LONGS.map(|value| value as i128)
+                );
+                assert_eq!(
+                    eval_longs_as::<u128>(new_rvalue, &LONGS, |context| context
+                        .new_c_type(CType::UInt128t)),
+                    LONGS.map(|value| value as u128)
+                );
+            }
         }
+        // Only the lowest bit is kept, which is not the case when casting to `bool`.
+        assert_eq!(
+            eval_longs::<bool>(Context::new_rvalue_from_long, &LONGS),
+            LONGS.map(|value| value & 1 != 0)
+        );
     }
 
     #[test]
