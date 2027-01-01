@@ -979,9 +979,13 @@ impl<'ctx> Context<'ctx> {
         let long_size = mem::size_of::<c_long>();
         // An integer type that is not wider than a `long` only keeps the low bits anyway. So does
         // `bool`, while a cast to `bool` would compare the value with 0.
+        // `size_t` is checked separately because libgccjit reports a size of 8 for it on i386. Do
+        // not use `is_compatible_with` for that: it compares the reported sizes.
         let can_use_long = i128::from(long_value) == i128::from(value)
             || ty.is_bool()
-            || (ty.is_integral() && ty.get_size() as usize <= long_size);
+            || (ty.is_integral() && ty.get_size() as usize <= long_size)
+            || (mem::size_of::<usize>() <= long_size
+                && ty.unqualified() == self.new_type::<usize>());
         if can_use_long {
             self.new_rvalue_from_c_long(ty, long_value)
         } else {
@@ -1653,6 +1657,35 @@ mod tests {
                 LONGS.map(|value| value as f64)
             );
         }
+    }
+
+    #[test]
+    fn rvalue_from_long_usize_case() {
+        // Otherwise, the value is not a constant for libgccjit.
+        if std::mem::size_of::<usize>() > std::mem::size_of::<std::os::raw::c_long>() {
+            return;
+        }
+        let context = Context::default();
+        let ty = context.new_type::<usize>();
+        let param = context.new_parameter(None, ty, "value");
+        let func =
+            context.new_function(None, FunctionType::Exported, ty, &[param], "is_max", false);
+        let entry = func.new_block("entry");
+        let matched = func.new_block("matched");
+        let default = func.new_block("default");
+        let label = context.new_rvalue_from_long(ty, 0xFFFF_FFFF);
+        let case = context.new_case(label, label, matched);
+        entry.end_with_switch(None, func.get_param(0), default, &[case]);
+        matched.end_with_return(None, context.new_rvalue_one(ty));
+        default.end_with_return(None, context.new_rvalue_zero(ty));
+
+        let result = context.compile().expect("failed to compile code");
+        let func_ptr = result
+            .get_function("is_max")
+            .expect("failed to get function");
+        let is_max: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(func_ptr) };
+        assert_eq!(is_max(0xFFFF_FFFF), 1);
+        assert_eq!(is_max(0x7FFF_FFFF), 0);
     }
 
     #[test]
